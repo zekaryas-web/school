@@ -1,1 +1,95 @@
+name: Build Android APK
 
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_URL: ${{ vars.APP_URL }}
+      APP_ID: com.zekaryas.schoolgate
+      APP_NAME: School Gate
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Check the app address
+        run: |
+          if [ -z "$APP_URL" ]; then
+            echo "::error::Missing APP_URL. Go to Settings > Secrets and variables > Actions > Variables and add APP_URL, for example https://your-school.example/school-gate/gate.php"
+            exit 1
+          fi
+          case "$APP_URL" in
+            https://*) ;;
+            *) echo "::error::APP_URL must start with https://"; exit 1 ;;
+          esac
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Create the Android project
+        run: |
+          mkdir apk-build
+          cd apk-build
+          npm init -y > /dev/null
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          mkdir www
+          echo '<!doctype html><meta charset="utf-8"><title>School Gate</title><p>Loading School Gate...</p>' > www/index.html
+          jq -n --arg id "$APP_ID" --arg name "$APP_NAME" --arg url "$APP_URL" \
+            '{appId:$id, appName:$name, webDir:"www", server:{url:$url, cleartext:false}, android:{allowMixedContent:false}}' \
+            > capacitor.config.json
+          npx cap add android
+          # Allow the camera for QR scanning
+          sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application#' android/app/src/main/AndroidManifest.xml
+          # A new version number on every build
+          sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" android/app/build.gradle
+
+      - name: Build the debug APK
+        working-directory: apk-build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: school-gate-debug-apk
+          path: apk-build/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Build the signed release APK
+        if: env.KEYSTORE_B64 != ''
+        working-directory: apk-build/android
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          ./gradlew assembleRelease --no-daemon
+          echo "$KEYSTORE_B64" | base64 -d > release.jks
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          OUT=app/build/outputs/apk/release
+          "$BT/zipalign" -p 4 "$OUT/app-release-unsigned.apk" "$OUT/aligned.apk"
+          "$BT/apksigner" sign --ks release.jks --ks-pass env:KS_PASS --key-pass env:KS_PASS \
+            --ks-key-alias "$KEY_ALIAS" --out "$OUT/school-gate-release.apk" "$OUT/aligned.apk"
+
+      - name: Upload the signed release APK
+        if: env.KEYSTORE_B64 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: school-gate-release-apk
+          path: apk-build/android/app/build/outputs/apk/release/school-gate-release.apk
