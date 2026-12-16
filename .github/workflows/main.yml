@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      APP_URL: ${{ vars.APP_URL }}
+      APP_URL: ${{ vars.APP_URL || 'https://10.39.30.210/school/gate.php' }}
       APP_ID: com.zekaryas.schoolgate
       APP_NAME: School Gate
       KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -34,11 +34,11 @@ jobs:
 
       - name: Create the Android project
         run: |
-          mkdir apk-build
+          mkdir -p apk-build
           cd apk-build
           npm init -y > /dev/null
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          mkdir www
+          mkdir -p www
 
           if [ -n "$APP_URL" ]; then
             case "$APP_URL" in
@@ -58,7 +58,7 @@ jobs:
           form{max-width:420px;width:100%}input,button{font:inherit;width:100%;padding:12px;border-radius:8px;border:0;margin-top:10px}
           button{background:#f2b705;color:#14213d;font-weight:700}</style></head>
           <body><form id="f"><h1>School Gate</h1><p>Enter your school server address. It must start with https://</p>
-          <input id="u" type="url" placeholder="https://your-school.example/school-gate/gate.php" required>
+          <input id="u" type="url" placeholder="https://10.39.30.210/school/gate.php" required>
           <button>Open</button><p id="m"></p></form>
           <script>
           var k="schoolGateUrl",s=localStorage.getItem(k);
