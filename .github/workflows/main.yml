@@ -21,17 +21,6 @@ jobs:
       - name: Get the code
         uses: actions/checkout@v4
 
-      - name: Check the app address
-        run: |
-          if [ -z "$APP_URL" ]; then
-            echo "::error::Missing APP_URL. Go to Settings > Secrets and variables > Actions > Variables and add APP_URL, for example https://your-school.example/school-gate/gate.php"
-            exit 1
-          fi
-          case "$APP_URL" in
-            https://*) ;;
-            *) echo "::error::APP_URL must start with https://"; exit 1 ;;
-          esac
-
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -50,10 +39,41 @@ jobs:
           npm init -y > /dev/null
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           mkdir www
-          echo '<!doctype html><meta charset="utf-8"><title>School Gate</title><p>Loading School Gate...</p>' > www/index.html
-          jq -n --arg id "$APP_ID" --arg name "$APP_NAME" --arg url "$APP_URL" \
-            '{appId:$id, appName:$name, webDir:"www", server:{url:$url, cleartext:false}, android:{allowMixedContent:false}}' \
-            > capacitor.config.json
+
+          if [ -n "$APP_URL" ]; then
+            case "$APP_URL" in
+              https://*) ;;
+              *) echo "::error::APP_URL must start with https://"; exit 1 ;;
+            esac
+            echo "Building an app that opens $APP_URL"
+            echo '<!doctype html><meta charset="utf-8"><title>School Gate</title><p>Loading School Gate...</p>' > www/index.html
+            jq -n --arg id "$APP_ID" --arg name "$APP_NAME" --arg url "$APP_URL" \
+              '{appId:$id, appName:$name, webDir:"www", server:{url:$url, cleartext:false, allowNavigation:["*"]}, android:{allowMixedContent:false}}' \
+              > capacitor.config.json
+          else
+            echo "APP_URL is not set. Building an app that asks for the server address on first start."
+            cat > www/index.html <<'HTML'
+          <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>School Gate</title>
+          <style>body{font:16px/1.5 system-ui,sans-serif;background:#14213d;color:#f1efe6;margin:0;padding:24px;display:grid;place-items:center;min-height:100vh}
+          form{max-width:420px;width:100%}input,button{font:inherit;width:100%;padding:12px;border-radius:8px;border:0;margin-top:10px}
+          button{background:#f2b705;color:#14213d;font-weight:700}</style></head>
+          <body><form id="f"><h1>School Gate</h1><p>Enter your school server address. It must start with https://</p>
+          <input id="u" type="url" placeholder="https://your-school.example/school-gate/gate.php" required>
+          <button>Open</button><p id="m"></p></form>
+          <script>
+          var k="schoolGateUrl",s=localStorage.getItem(k);
+          if(s){location.replace(s)}
+          document.getElementById("f").onsubmit=function(e){e.preventDefault();
+            var v=document.getElementById("u").value.trim();
+            if(v.indexOf("https://")!==0){document.getElementById("m").textContent="The address must start with https://";return}
+            localStorage.setItem(k,v);location.replace(v)};
+          </script></body></html>
+          HTML
+            jq -n --arg id "$APP_ID" --arg name "$APP_NAME" \
+              '{appId:$id, appName:$name, webDir:"www", server:{allowNavigation:["*"]}, android:{allowMixedContent:false}}' \
+              > capacitor.config.json
+          fi
+
           npx cap add android
           # Allow the camera for QR scanning
           sed -i 's#<application#<uses-permission android:name="android.permission.CAMERA" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n    <application#' android/app/src/main/AndroidManifest.xml
